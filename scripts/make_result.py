@@ -60,7 +60,7 @@ def extract_contract_keys(case: dict) -> list[str]:
             return extract_contract_keys({"output_contract": oc["fields"]})
         if isinstance(oc.get("fields"), dict):
             return list(oc["fields"].keys())
-        meta = {"schema", "description", "version", "format", "notes"}
+        meta = {"schema", "description", "version", "format"}
         return [k for k in oc.keys() if k not in meta]
     return []
 
@@ -100,7 +100,11 @@ def render_bilingual_md(segments: list[dict], trans_by_id: dict, glossary: dict 
     lines.append("## 逐段双语对照（Segment-by-Segment Alignment）\n")
     skipped_fig_labels = 0
     skipped_refs = 0
+    skipped_out_of_scope = 0
     for s in segments:
+        if not s.get("in_scope", True):
+            skipped_out_of_scope += 1
+            continue
         if s.get("type") == "figure_label":
             skipped_fig_labels += 1
             continue
@@ -111,20 +115,76 @@ def render_bilingual_md(segments: list[dict], trans_by_id: dict, glossary: dict 
         it = trans_by_id.get(sid)
         tgt = (it.get("target_text") or "").strip() if it else "[未译 / MISSING]"
         note = (it.get("note") or it.get("rationale") or "").strip() if it else ""
-        lines.append(f"### {sid} · Page {s['page']} · `{s['anchor']}` ({s['type']})")
+        split_tag = f" · 分片 {s['split_part']}" if s.get("split_part") else ""
+        lines.append(f"### {sid} · Page {s['page']} · `{s['anchor']}` ({s['type']}{split_tag})")
         lines.append(f"- **原文**：{s['source_text']}")
         lines.append(f"- **译文**：{tgt}")
         if note:
             lines.append(f"- **译法依据/说明**：{note}")
         lines.append("")
-    if skipped_fig_labels or skipped_refs:
+    if skipped_fig_labels or skipped_refs or skipped_out_of_scope:
         notes = []
         if skipped_fig_labels:
             notes.append(f"{skipped_fig_labels} 个图内标签（`figure_label`）")
         if skipped_refs:
             notes.append(f"{skipped_refs} 条参考文献（`--skip-refs` 模式）")
+        if skipped_out_of_scope:
+            notes.append(f"{skipped_out_of_scope} 段非选定区间内容（`selected_scope`）")
         lines.append(f"> 注：已自动过滤 {'、'.join(notes)}，不参与正文翻译。\n")
     return "\n".join(lines)
+
+
+def render_bilingual_html(segments: list[dict], trans_by_id: dict, glossary: dict | None, skip_refs: bool = False) -> str:
+    """Render self-contained bilingual HTML with 3-way view toggle (Bilingual / Chinese / Original)."""
+    import html as _h
+    rows = []
+    for s in segments:
+        if not s.get("in_scope", True) or s.get("type") == "figure_label":
+            continue
+        if skip_refs and s.get("type") == "reference":
+            continue
+        sid = s["seg_id"]
+        it = trans_by_id.get(sid) or {}
+        tgt = (it.get("target_text") or "").strip() or "[未译 / MISSING]"
+        note = (it.get("note") or it.get("rationale") or "").strip()
+        unc = bool(it.get("uncertain"))
+        split_tag = f" · 分片 {s['split_part']}" if s.get("split_part") else ""
+        cls = "seg unc" if unc else "seg"
+        note_html = f'<div class="note">译法依据：{_h.escape(note)}</div>' if note else ""
+        rows.append(
+            f'<div class="{cls}" id="{_h.escape(sid)}">'
+            f'<div class="meta"><b>{_h.escape(sid)}</b> · p.{s["page"]} · <code>{_h.escape(s["anchor"])}</code> · {_h.escape(s["type"])}{_h.escape(split_tag)}</div>'
+            f'<div class="cols"><div class="src">{_h.escape(s["source_text"])}</div>'
+            f'<div class="tgt">{_h.escape(tgt)}{note_html}</div></div></div>'
+        )
+    gl_rows = ""
+    if glossary and glossary.get("terms"):
+        locked = [t for t in glossary["terms"] if t.get("locked") and t.get("target")]
+        if locked:
+            tr_html = "".join(
+                f"<tr><td>{_h.escape(t['source'])}</td><td><b>{_h.escape(t['target'])}</b></td><td>{_h.escape(t.get('origin', ''))}</td></tr>"
+                for t in locked
+            )
+            gl_rows = f"<details class='gloss'><summary>锁定术语表（{len(locked)} 条）</summary><table><tr><th>原文术语</th><th>锁定译名</th><th>来源</th></tr>{tr_html}</table></details>"
+    return (
+        "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>Bilingual Translation</title>"
+        "<style>body{font-family:system-ui,-apple-system,sans-serif;max-width:1160px;margin:24px auto;padding:0 16px;color:#1f2937;line-height:1.65}"
+        ".bar{position:sticky;top:0;background:#fff;padding:10px 0;border-bottom:1px solid #e5e7eb;display:flex;gap:8px;align-items:center}"
+        "button{padding:6px 12px;border:1px solid #d1d5db;border-radius:6px;background:#f9fafb;cursor:pointer}button.on{background:#2563eb;color:#fff;border-color:#2563eb}"
+        ".seg{border:1px solid #e5e7eb;border-radius:8px;margin:12px 0;padding:12px}.seg.unc{border-color:#f59e0b;background:#fffbeb}"
+        ".meta{font-size:12px;color:#6b7280;margin-bottom:8px}.cols{display:grid;grid-template-columns:1fr 1fr;gap:16px}"
+        "body.zh .cols{grid-template-columns:1fr}body.zh .src{display:none}body.en .cols{grid-template-columns:1fr}body.en .tgt{display:none}"
+        ".note{margin-top:6px;font-size:12px;color:#4b5563;background:#f3f4f6;padding:4px 8px;border-radius:4px}"
+        ".gloss{margin:12px 0;padding:8px 12px;border:1px solid #e5e7eb;border-radius:8px}table{width:100%;border-collapse:collapse;margin-top:8px}"
+        "th,td{border:1px solid #e5e7eb;padding:6px 8px;text-align:left;font-size:13px}</style></head>"
+        "<body><div class='bar'><strong>双语对照译文</strong>"
+        "<button class='on' onclick='setMode(\"bi\",this)'>双语对照</button>"
+        "<button onclick='setMode(\"zh\",this)'>仅中文</button>"
+        "<button onclick='setMode(\"en\",this)'>仅原文</button></div>"
+        f"{gl_rows}{''.join(rows)}"
+        "<script>function setMode(m,b){document.body.className=m==='bi'?'':m;document.querySelectorAll('.bar button').forEach(x=>x.className='');b.className='on';}</script>"
+        "</body></html>"
+    )
 
 
 def cmd_init(case_path: str, out_path: str):
@@ -162,7 +222,7 @@ def cmd_finalize(a):
     for s in segs:
         sid = s["seg_id"]
         it = trans_by_id.get(sid, {})
-        is_tr = (s["type"] != "figure_label") and not (skip_refs and s["type"] == "reference")
+        is_tr = s.get("in_scope", True) and (s["type"] != "figure_label") and not (skip_refs and s["type"] == "reference")
         bi_pairs.append({
             "seg_id": sid, "anchor": s["anchor"], "page": s["page"], "type": s["type"],
             "translatable": is_tr,
@@ -172,6 +232,8 @@ def cmd_finalize(a):
     save_json(os.path.join(out_dir, "bilingual.json"), {"case_id": case_id_of(case), "skip_refs": skip_refs, "pairs": bi_pairs})
     with open(os.path.join(out_dir, "bilingual.md"), "w", encoding="utf-8") as f:
         f.write(render_bilingual_md(segs, trans_by_id, gloss, skip_refs=skip_refs))
+    with open(os.path.join(out_dir, "bilingual.html"), "w", encoding="utf-8") as f:
+        f.write(render_bilingual_html(segs, trans_by_id, gloss, skip_refs=skip_refs))
     if gloss:
         save_json(os.path.join(out_dir, "glossary.json"), gloss)
     if qa:
@@ -234,14 +296,22 @@ def cmd_finalize(a):
     elif not qa.get("all_passed"):
         res["status"] = "partial"
         res["status_reason"] = f"QA reported {qa.get('error_count')} unresolved error(s)"
-    elif all_translated and qa.get("all_passed") and not res.get("uncertainty"):
+    elif all_translated and qa.get("all_passed"):
         if explicit_status not in ("refused", "failed", "undeterminable"):
             res["status"] = "success"
-            res["status_reason"] = f"all {len(translatable)} translatable segments translated and verified by 6-dimension QA"
+            n_unc = len(res.get("uncertainty") or [])
+            if n_unc:
+                res["status_reason"] = (
+                    f"all {len(translatable)} translatable segments translated and verified by 7-dimension QA "
+                    f"({n_unc} declared uncertainty/review item(s))"
+                )
+            else:
+                res["status_reason"] = f"all {len(translatable)} translatable segments translated and verified by 7-dimension QA"
     elif res.get("status") not in VALID_STATUSES:
         res["status"] = "partial"
     res["artifacts"] = {
         "bilingual_md": "bilingual.md",
+        "bilingual_html": "bilingual.html",
         "bilingual_json": "bilingual.json",
         **({"glossary_json": "glossary.json"} if gloss else {}),
         **({"qa_report_json": "qa_report.json"} if qa else {}),

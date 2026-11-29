@@ -36,8 +36,19 @@ FORMULA_RE = re.compile(r"\$\$[^$]+\$\$|\$[^$\n]+\$")
 PLACEHOLDER_LEAK_RE = re.compile(r"⟦P\d+⟧|\b(?:TODO|TBD|FIXME|PLACEHOLDER)\b", re.I)
 
 ZH_NEG_RE = re.compile(
-    r"(不|未|无|非|并非|并未|没有|缺乏|缺少|缺失|未能|无法|不能|不可|免于|不含|绝非|极少|罕见|"
-    r"不太可能|几乎不|除外|除非|而非|而不是|否定|排除|抑制|阻止|消除|消失|阴性)"
+    r"(不|未|无|非|并非|并未|没有|缺乏|缺少|缺失|未能|无法|不能|不可|免于|不含|绝非|极少|罕见|鲜见|"
+    r"不太可能|几乎不|除外|除非|而非|而不是|否定|排除|抑制|阻止|消除|消失|阴性|难以|难于|尚未|不再|"
+    r"并不|毫不|绝不|零|缺如|阻断|拮抗|失活|敲除|敲低|下调)"
+)
+STRONG_QUAL_EN_RE = re.compile(
+    r"\b(only|solely|exclusively|unless|if\s+and\s+only\s+if|at\s+least|at\s+most|no\s+more\s+than|no\s+less\s+than)\b", re.I)
+ZH_QUAL_RE = re.compile(
+    r"(仅|只|唯有|唯一|单纯|专门|除非|当且仅当|至少|至多|不少于|不超过|限于|局限|仅限|唯独)")
+BIO_ID_RE = re.compile(
+    r"\b[A-Za-z][A-Za-z0-9\-]*/\d+[A-Za-z0-9\-]*\b|"
+    r"\b(?:HEK)?293[A-Za-z0-9\-]*\b|\b(?:3T3|4T1|129[A-Za-z0-9/\-]*)\b|"
+    r"\b(?:C57BL|BALB|NOD|SCID|Rag|IL|CD|CCR|CXCR|TLR|H3K|H2B|p53|HepG|A549|MCF|HCT|SW|U87|PC12|B16|CT26|EL4|RAW264)[A-Za-z0-9/\-\.]*\b",
+    re.I,
 )
 
 
@@ -51,9 +62,10 @@ def norm_num(s: str) -> str:
 
 
 def extract_num_counter(text: str) -> Counter:
-    # Strip citations [12] and figure/table labels so standalone numeric tokens are compared cleanly
+    # Strip citations [12], figure/table labels, and bio strain/cell-line identifiers
     cleaned = CITE_BRACKET_RE.sub(" ", text or "")
     cleaned = FIG_NUM_RE.sub(" ", cleaned)
+    cleaned = BIO_ID_RE.sub(" ", cleaned)
     return Counter(norm_num(x) for x in NUM_TOKEN_RE.findall(cleaned))
 
 
@@ -90,7 +102,7 @@ def ascii_word_count(text: str) -> int:
 def verify(segments_data: dict, trans_data, glossary_data: dict | None, skip_refs: bool = False) -> dict:
     segs = [
         s for s in segments_data.get("segments", [])
-        if s.get("type") != "figure_label" and not (skip_refs and s.get("type") == "reference")
+        if s.get("in_scope", True) and s.get("type") != "figure_label" and not (skip_refs and s.get("type") == "reference")
     ]
     expected_ids = [s["seg_id"] for s in segs]
     seg_by_id = {s["seg_id"]: s for s in segs}
@@ -233,6 +245,19 @@ def verify(segments_data: dict, trans_data, glossary_data: dict | None, skip_ref
                     "source_negations": negs,
                     "detail": f"source contains negation {negs} but target lacks Chinese negation cue in {sid}",
                 })
+
+        # Strong qualifier / restriction check (warning + review_queue, non-blocking)
+        quals = sorted(set(m.group(0).lower() for m in STRONG_QUAL_EN_RE.finditer(src)))
+        if quals and not ZH_QUAL_RE.search(tgt):
+            warnings.append({
+                "seg_id": sid, "page": page, "anchor": anchor, "code": "qualifier_missing",
+                "source_qualifiers": quals,
+                "detail": f"source contains strong qualifier {quals} without clear Chinese restriction cue in {sid}",
+            })
+            review_queue.append({
+                "seg_id": sid, "page": page, "anchor": anchor,
+                "reason": f"verify strong qualifier translation ({', '.join(quals)})",
+            })
 
         # Flag explicit translator uncertainty notes or OCR segments into review_queue
         if seg.get("source_origin") == "ocr" or trans_by_id[sid].get("uncertain"):

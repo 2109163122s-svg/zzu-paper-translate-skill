@@ -32,7 +32,7 @@ import time
 import unicodedata
 from collections import Counter, defaultdict
 
-VERSION = "5.0.0"
+VERSION = "7.1.0"
 
 BANNER_WORDS = {
     "article", "research article", "letter", "review", "review article",
@@ -41,6 +41,7 @@ BANNER_WORDS = {
 }
 AXIS_TICK_RE = re.compile(r"^[\d\.\-\+%eE\s/,]+$")
 GENOTYPE_RE = re.compile(r"\^\{?[+\-–/]+\}?")
+URL_HEADER_RE = re.compile(r"^(?:https?://|www\.)\S+$", re.I)
 
 LIGATURES = {
     "\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\ufb04": "ffl",
@@ -50,6 +51,48 @@ CAPTION_RE = re.compile(
     r"^\s*(Figure|Fig\.?|FIGURE|FIG\.?|Table|TABLE|Tab\.|Scheme|Algorithm|Chart|"
     r"Supplementary\s+(?:Figure|Table|Fig\.?)|Extended\s+Data\s+(?:Fig\.?|Table)|图|表)\s*"
     r"(S?\d+[A-Za-z]?|[IVX]+)\s*[\.:：\|]?", re.U)
+INLINE_FIG_REF_RE = re.compile(
+    r"^\s*(?:Figure|Fig\.?|FIGURE|FIG\.?|Table|TABLE|Tab\.|Supplementary\s+(?:Figure|Table|Fig\.?)|"
+    r"Extended\s+Data\s+(?:Fig\.?|Table))\s*S?\d+[A-Za-z0-9,\s\-–—]*\)", re.U)
+METHOD_NARRATIVE_RE = re.compile(
+    r"\b(?:were\s+(?:cross-linked|lysed|incubated|washed|centrifuged|cultured|harvested|stained|injected|extracted|analyzed)|"
+    r"we\s+(?:performed|used|analyzed|isolated|collected))\b", re.I)
+
+
+def is_caption_start(t: str) -> bool:
+    return bool(CAPTION_RE.match(t)) and not bool(INLINE_FIG_REF_RE.match(t))
+
+
+def classify_caption_block(t: str) -> str:
+    if not is_caption_start(t):
+        return "paragraph"
+    m = CAPTION_RE.match(t)
+    rest = t[m.end():].strip() if m else ""
+    if len(t) <= 14 or len(re.findall(r"[A-Za-z\u4e00-\u9fff]", rest)) < 4:
+        return "figure_label"
+    if len(t) > 400 and re.match(r"^\s*(?:Table|TABLE|Tab\.)", t) and METHOD_NARRATIVE_RE.search(t):
+        return "paragraph"
+    # Allow long multi-panel captions (e.g., 2,200-4,000 chars); only reject extreme prose lacking caption cues
+    if len(t) > 4500 and not re.search(r"\([a-h]\)|\b[a-h]\s+[A-Z]|Scale bar|Data are|[\|\.:：]", t[:250]):
+        return "paragraph"
+    return "caption"
+
+
+def parse_page_spec(spec: str | None) -> set[int] | None:
+    if not spec:
+        return None
+    pages = set()
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            lo, hi = part.split("-", 1)
+            if lo.strip().isdigit() and hi.strip().isdigit():
+                pages.update(range(int(lo), int(hi) + 1))
+        elif part.isdigit():
+            pages.add(int(part))
+    return pages or None
 HEADING_RE = re.compile(r"^\s*((?:\d+\.)*\d+\.?|[IVXLC]+\.|[A-H]\.|第[一二三四五六七八九十\d]+[章节部分])\s+\S")
 KNOWN_HEADINGS = {
     "abstract", "introduction", "background", "related work", "method", "methods",
@@ -460,7 +503,7 @@ def ingest_pdf(path: str, out_dir: str, ocr_mode: str = "auto", lang: str = "eng
                 or (HEADING_RE.match(t) and (l["bold"] or (l["size"] or body_size) >= body_size * 1.12))
                 or ((l["size"] or body_size) >= body_size * 1.25 and len(t.split()) <= 18 and not t.endswith("."))
             ))
-            is_cap = bool(CAPTION_RE.match(t))
+            is_cap = is_caption_start(t)
             start_new = cur is None
             if cur is not None:
                 prev = cur["_last"]
@@ -522,7 +565,7 @@ def ingest_pdf(path: str, out_dir: str, ocr_mode: str = "auto", lang: str = "eng
         if auto_ref_idx is not None and bi == auto_ref_idx:
             in_refs = True
         in_fig_band = any(y0 <= b["y1"] <= y1 for (y0, y1) in fig_y_bands.get(b["page"], []))
-        if low in BANNER_WORDS or t.lower().startswith("doi:"):
+        if low in BANNER_WORDS or t.lower().startswith("doi:") or (len(t) <= 60 and URL_HEADER_RE.match(t)):
             typ = "figure_label"
         elif low in KNOWN_HEADINGS or b["_is_head"] or (in_refs and t.isupper() and 2 <= len(t.split()) <= 5 and b["size"] >= body_size + 0.5):
             # Headings (e.g. Results, Discussion, ONLINE METHODS) ALWAYS take priority and exit in_refs
@@ -533,15 +576,17 @@ def ingest_pdf(path: str, out_dir: str, ocr_mode: str = "auto", lang: str = "eng
             elif in_refs:
                 in_refs = False
         elif b["_is_cap"]:
-            typ = "caption"
+            typ = classify_caption_block(t)
         elif not in_refs and (
             (len(t) <= 2 and re.fullmatch(r"[A-Za-z0-9\+\-–%]+", t))
             or AXIS_TICK_RE.match(t)
             or (b["page"] in fig_pages and (
                 (b["size"] < body_size * 0.80 and len(t) <= 80 and not re.search(r"[\.\?!。？！]$", t))
                 or (in_fig_band and len(t) <= 45 and not re.search(r"[\.\?!。？！]$", t))
+                or (len(t) <= 22 and not re.search(r"[\.\?!:。？！：]$", t))
                 or (GENOTYPE_RE.search(t) and len(t) <= 45 and not re.search(r"[\.\?!。？！]$", t))
             ))
+            or (len(t) <= 20 and b["size"] < body_size * 0.88 and not re.search(r"[\.\?!:。？！：]$", t))
         ):
             typ = "figure_label"
         elif in_refs:
@@ -572,13 +617,45 @@ def ingest_pdf(path: str, out_dir: str, ocr_mode: str = "auto", lang: str = "eng
                 prev["section"] = prev["source_text"]
                 # Update any subsequent segments' section if needed (handled below)
                 continue
+        # Merge bare caption label (e.g. 'Fig. 4') with surrounding caption title (if preceding paragraph
+        # ends mid-sentence on same page) and immediately following caption body
+        if (merged_segs and merged_segs[-1]["type"] == "figure_label"
+                and CAPTION_RE.match(merged_segs[-1]["source_text"]) and len(merged_segs[-1]["source_text"]) <= 14
+                and s["type"] == "paragraph" and s["page"] == merged_segs[-1]["page"]):
+            vgap = s["bbox"][1] - merged_segs[-1]["bbox"][3]
+            if -6 <= vgap <= 28 and len(s["source_text"]) >= 30:
+                lbl = merged_segs[-1]
+                if (len(merged_segs) >= 2 and merged_segs[-2]["type"] == "paragraph"
+                        and merged_segs[-2]["page"] == lbl["page"]
+                        and not re.search(r"[\.\?!。？！]$", merged_segs[-2]["source_text"])
+                        and -24 <= (lbl["bbox"][1] - merged_segs[-2]["bbox"][3]) <= 28):
+                    prev2 = merged_segs[-2]
+                    combined = lbl["source_text"].rstrip() + " " + prev2["source_text"].rstrip() + " " + s["source_text"].lstrip()
+                    prev2["type"] = classify_caption_block(combined)
+                    prev2["source_text"] = combined
+                    prev2["bbox"] = [min(prev2["bbox"][0], lbl["bbox"][0], s["bbox"][0]),
+                                     min(prev2["bbox"][1], lbl["bbox"][1], s["bbox"][1]),
+                                     max(prev2["bbox"][2], lbl["bbox"][2], s["bbox"][2]),
+                                     max(prev2["bbox"][3], lbl["bbox"][3], s["bbox"][3])]
+                    merged_segs.pop()
+                    continue
+                combined = lbl["source_text"].rstrip() + " " + s["source_text"].lstrip()
+                lbl["type"] = classify_caption_block(combined)
+                lbl["source_text"] = combined
+                lbl["bbox"] = [min(lbl["bbox"][0], s["bbox"][0]), min(lbl["bbox"][1], s["bbox"][1]),
+                               max(lbl["bbox"][2], s["bbox"][2]), max(lbl["bbox"][3], s["bbox"][3])]
+                continue
         merged_segs.append(s)
 
-    # Re-propagate clean section names after heading merge
+    # Re-propagate clean section names after heading merge (assign unheaded refs to "References")
     cur_sec = None
     for s in merged_segs:
         if s["type"] == "heading":
             cur_sec = s["source_text"]
+        elif s["type"] == "reference":
+            cur_low = re.sub(r"^[\d\.\sIVX]+", "", (cur_sec or "").lower()).strip(" .:")
+            if cur_low not in REF_HEADINGS:
+                cur_sec = "References"
         s["section"] = cur_sec
 
     # Rebuild reference segments cleanly by sequential printed numbering (fixes split/merged refs)
@@ -646,6 +723,38 @@ def ingest_pdf(path: str, out_dir: str, ocr_mode: str = "auto", lang: str = "eng
                     if m_tail:
                         rebuilt_refs[k - 1]["source_text"] = prev_t[:m_tail.end(1)].strip()
                         rebuilt_refs[k]["source_text"] = f"{m_low.group(1)} {m_tail.group(2).strip()} {m_low.group(2).strip()}"
+            # Secondary reclassification: rescue trailing numbered references (e.g. 51-54) from rescued_after_refs or post-ref paragraphs
+            max_rebuilt_num = max((int(r["ref_label"]) for r in rebuilt_refs if str(r.get("ref_label", "")).isdigit()), default=0)
+            if max_rebuilt_num >= 5:
+                next_ref_re = re.compile(r"(?:^|(?<=[\s\.\)\]]))(\d{1,3})\.\s+(?=[A-Z][A-Za-z\-]+,\s+[A-Z])")
+
+                def split_trailing_refs(seg_list: list[dict]) -> list[dict]:
+                    nonlocal max_rebuilt_num
+                    kept = []
+                    for item in seg_list:
+                        if item["type"] != "paragraph":
+                            kept.append(item)
+                            continue
+                        txt = item["source_text"].strip()
+                        hits = [m for m in next_ref_re.finditer(txt) if max_rebuilt_num < int(m.group(1)) <= max_rebuilt_num + 15]
+                        if hits and re.search(r"\b(?:19|20)\d{2}\b", txt[hits[0].start():]):
+                            prefix = txt[:hits[0].start()].strip()
+                            if prefix:
+                                kept.append({**item, "source_text": prefix})
+                            for hi, hm in enumerate(hits):
+                                hen = hits[hi + 1].start() if hi + 1 < len(hits) else len(txt)
+                                rtxt = txt[hm.start():hen].strip()
+                                rnum = int(hm.group(1))
+                                if rtxt:
+                                    rebuilt_refs.append({**item, "type": "reference", "section": "References", "source_text": rtxt, "ref_label": str(rnum)})
+                                    max_rebuilt_num = max(max_rebuilt_num, rnum)
+                        else:
+                            kept.append(item)
+                    return kept
+
+                rescued_after_refs = split_trailing_refs(rescued_after_refs)
+                merged_segs = split_trailing_refs(merged_segs)
+
             if max_printed >= 5 and len(rebuilt_refs) < max_printed * 0.85:
                 warnings.append({"code": "references_merged",
                                  "detail": f"rebuilt {len(rebuilt_refs)} references vs max printed {max_printed}"})
@@ -714,7 +823,7 @@ def ingest_text_or_md(path: str):
         para_buf.clear()
         if not t:
             return
-        typ = "caption" if CAPTION_RE.match(t) else ("reference" if in_refs else "paragraph")
+        typ = classify_caption_block(t) if is_caption_start(t) else ("reference" if in_refs else "paragraph")
         segments.append({
             "seg_id": f"S{len(segments)+1:03d}", "anchor": f"p1-b{len(segments)+1}",
             "page": 1, "bbox": None, "type": typ, "section": cur_sec,
@@ -727,11 +836,16 @@ def ingest_text_or_md(path: str):
             flush_para()
             continue
         m_h = re.match(r"^(#{1,6})\s+(.+)$", s)
-        if m_h:
+        low_s = re.sub(r"^[\d\.\sIVXLC]+", "", s.lower()).strip(" .:")
+        is_plain_head = (
+            not m_h and not para_buf and 3 <= len(s) <= 100 and not re.search(r"[\.\?!。？！]$", s)
+            and (low_s in KNOWN_HEADINGS or (HEADING_RE.match(s) and len(s.split()) <= 12))
+        )
+        if m_h or is_plain_head:
             flush_para()
-            ht = m_h.group(2).strip()
+            ht = m_h.group(2).strip() if m_h else s
             cur_sec = ht
-            low = re.sub(r"^[\d\.\s]+", "", ht.lower()).strip(" .:")
+            low = re.sub(r"^[\d\.\sIVXLC]+", "", ht.lower()).strip(" .:")
             in_refs = low in REF_HEADINGS
             segments.append({
                 "seg_id": f"S{len(segments)+1:03d}", "anchor": f"p1-b{len(segments)+1}",
@@ -746,10 +860,58 @@ def ingest_text_or_md(path: str):
     return {"meta": meta, "segments": segments, "quality": quality}, quality, (0 if segments else 4)
 
 
+def split_oversized_segments(segments: list[dict], max_chars: int) -> list[dict]:
+    """Split any single translatable segment exceeding max_chars at sentence boundaries."""
+    out = []
+    for s in segments:
+        if s["type"] in ("figure_label", "reference") or len(s["source_text"]) <= max_chars:
+            out.append(s)
+            continue
+        sents = re.split(r"(?<=[\.\?!。？！])\s+", s["source_text"])
+        buf, parts = "", []
+        for sent in sents:
+            if buf and len(buf) + len(sent) + 1 > max_chars:
+                parts.append(buf.strip())
+                buf = sent
+            else:
+                buf = (buf + " " + sent).strip() if buf else sent
+        if buf:
+            parts.append(buf.strip())
+        if len(parts) <= 1:
+            out.append(s)
+            continue
+        orig_anchor = s["anchor"]
+        for pi, pt in enumerate(parts, 1):
+            ns = dict(s)
+            ns["source_text"] = pt
+            ns["split_from"] = orig_anchor
+            ns["split_part"] = f"{pi}/{len(parts)}"
+            ns["entities"] = extract_protected_entities(pt)
+            out.append(ns)
+    for idx, s in enumerate(out, 1):
+        s["seg_id"] = f"S{idx:03d}"
+    return out
+
+
+def apply_scope_filter(segments: list[dict], page_set: set[int] | None, sec_filters: list[str] | None):
+    """Mark segments in_scope=True/False when --pages or --sections is specified."""
+    for s in segments:
+        ok = True
+        if page_set is not None and s["page"] not in page_set:
+            ok = False
+        if ok and sec_filters:
+            sec_low = (s.get("section") or "").lower()
+            txt_low = (s.get("source_text") or "").lower()
+            ok = any(sf in sec_low or (s["type"] == "heading" and sf in txt_low) for sf in sec_filters)
+        s["in_scope"] = ok
+
+
 def build_chunks(segments: list[dict], max_chars: int = 3200, skip_refs: bool = False) -> list[dict]:
-    """Pack translatable segments into sequential batches (excludes figure_label so prev_context stays clean)."""
+    """Pack in-scope translatable segments into sequential batches (excludes figure_label so prev_context stays clean)."""
     chunks, cur, cur_len = [], [], 0
     for seg in segments:
+        if not seg.get("in_scope", True):
+            continue
         if seg["type"] == "figure_label":
             continue
         if skip_refs and seg["type"] == "reference":
@@ -785,6 +947,8 @@ def main(argv=None):
     ap.add_argument("--max-pages", type=int, default=None)
     ap.add_argument("--max-chars", type=int, default=3200, help="max chars per translation chunk")
     ap.add_argument("--skip-refs", action="store_true", help="exclude reference entries from translation chunks")
+    ap.add_argument("--pages", default=None, help="optional page range filter, e.g. '1-3,5'")
+    ap.add_argument("--sections", default=None, help="optional comma-separated section name filter, e.g. 'Abstract,Methods'")
     ap.add_argument("--probe", action="store_true")
     a = ap.parse_args(argv)
     if a.probe or not a.input_file:
@@ -805,6 +969,10 @@ def main(argv=None):
             json.dump(quality, f, ensure_ascii=False, indent=2)
         print(json.dumps(quality, ensure_ascii=False))
         return code
+    data["segments"] = split_oversized_segments(data["segments"], a.max_chars)
+    page_set = parse_page_spec(a.pages)
+    sec_filters = [x.strip().lower() for x in a.sections.split(",") if x.strip()] if a.sections else None
+    apply_scope_filter(data["segments"], page_set, sec_filters)
     chunks = build_chunks(data["segments"], a.max_chars, a.skip_refs)
     oversized = [c["chunk_id"] for c in chunks if sum(len(s["source_text"]) for s in c["segments"]) > a.max_chars]
     if oversized:
@@ -813,9 +981,13 @@ def main(argv=None):
             "detail": f"{len(oversized)} chunk(s) exceed max_chars={a.max_chars}: {oversized[:5]}",
         })
     data["meta"]["elapsed_s"] = round(time.time() - t0, 2)
+    data["meta"]["segments"] = len(data["segments"])
+    data["meta"]["in_scope_segments"] = sum(1 for s in data["segments"] if s.get("in_scope", True) and s["type"] != "figure_label" and not (a.skip_refs and s["type"] == "reference"))
     data["meta"]["chunks"] = len(chunks)
     data["meta"]["skip_refs"] = bool(a.skip_refs)
     data["meta"]["max_chars"] = a.max_chars
+    if a.pages or a.sections:
+        data["meta"]["selected_scope"] = {"pages": a.pages, "sections": a.sections}
     with open(os.path.join(a.out, "segments.json"), "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
     with open(os.path.join(a.out, "quality.json"), "w", encoding="utf-8") as f:

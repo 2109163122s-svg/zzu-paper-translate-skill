@@ -4,7 +4,7 @@ schema: weekly-skill.resources/1
 
 skill:
   name: weekly-skill
-  version: "5.0.0"
+  version: "7.1.0"
   entrypoint: ../SKILL.md
 
 runtime:
@@ -44,13 +44,13 @@ files:
     role: formula/code/URL/citation placeholder protection (`⟦P001⟧`) and lossless restoration
   - path: ../scripts/qa_verify.py
     kind: cli
-    role: 6-dimension deterministic translation verifier (completeness, glossary, numbers, figs, citations, negations)
+    role: 7-dimension deterministic translation verifier (completeness, glossary, numbers, figs, citations, negations, qualifiers)
   - path: ../scripts/make_result.py
     kind: cli
     role: output_contract-adaptive skeleton init, bilingual.md/json export, result.json finalize & strict validate
   - path: ../scripts/selftest.py
     kind: test
-    role: 9-suite automated regression & adversarial QA verification suite
+    role: 22-suite automated regression & adversarial QA verification suite
   - path: ../scripts/benchmark_compare.py
     kind: benchmark
     role: local ingestion, terminology, and entity-protection benchmark script

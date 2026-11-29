@@ -18,13 +18,69 @@ import sys
 from collections import Counter
 
 # Match "Full Term Name (ACR)" e.g. "innate lymphoid cells (ILCs)"
-ACRONYM_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9\-]+(?:\s+[A-Za-z0-9\-]+){1,5})\s*\(([A-Z][A-Za-z0-9\-]{1,10}s?)\)")
+ACRONYM_CAND_RE = re.compile(r"([A-Za-z][A-Za-z0-9\-\s]{2,110}?)\s*\(([A-Z][A-Za-z0-9\-]{1,10}s?)\)")
+ACRONYM_LEAD_STOP = {
+    "the", "a", "an", "of", "in", "on", "at", "to", "for", "with", "by", "as", "from", "and", "or",
+    "that", "this", "these", "those", "is", "are", "was", "were", "be", "been", "being", "into",
+    "using", "via", "called", "termed", "named", "known", "such", "both", "each", "between", "among",
+    "recruits", "activates", "inhibits", "promotes", "induces", "mediates", "regulates", "expresses",
+    "expressing", "expressed", "produces", "producing", "binds", "binding", "triggers", "drives",
+    "including", "especially", "whereas", "while", "through", "during", "after", "before", "without",
+}
 STOP_WORDS = {
     "the", "and", "for", "with", "from", "that", "this", "these", "those", "were", "was",
     "are", "been", "have", "has", "had", "into", "over", "under", "between", "through",
     "during", "after", "before", "such", "also", "more", "most", "other", "their", "which",
     "while", "where", "when", "using", "used", "based", "shown", "table", "figure", "results",
 }
+
+
+def trim_acronym_expansion(prefix: str, acr: str) -> str | None:
+    seg = re.split(r"[\.;:,\(\)\[\]\n]", prefix)[-1].strip()
+    words = [w for w in seg.split() if w]
+    if len(words) < 2:
+        return None
+    words = words[-8:]
+    base = acr[:-1] if (len(acr) >= 3 and acr.endswith("s") and acr[-2].isupper()) else acr
+    letters = [c.lower() for c in base if c.isalpha()]
+    if len(letters) < 2:
+        return None
+
+    def aligns(cand_words: list[str]) -> bool:
+        if not cand_words or cand_words[0].lower() in ACRONYM_LEAD_STOP:
+            return False
+        if len(cand_words) > len(letters) + 3:
+            return False
+        chunks = []
+        for w in cand_words:
+            for part in re.split(r"[-/]", w):
+                p = re.sub(r"[^a-z0-9]", "", part.lower())
+                if p:
+                    chunks.append(p)
+        if not chunks or chunks[0][0] != letters[0]:
+            return False
+        ci, pos = 0, 1
+        for ch in letters[1:]:
+            found = False
+            for nci in range(ci + 1, len(chunks)):
+                if chunks[nci][0] == ch:
+                    ci, pos = nci, 1
+                    found = True
+                    break
+            if not found:
+                idx_in = chunks[ci].find(ch, pos)
+                if idx_in != -1:
+                    pos = idx_in + 1
+                    found = True
+            if not found:
+                return False
+        return True
+
+    for start in range(len(words) - 1, -1, -1):
+        cand = words[start:]
+        if len(cand) >= 2 and aligns(cand):
+            return " ".join(cand)
+    return None
 
 
 def load_json(path: str):
@@ -72,19 +128,16 @@ def extract_candidates(segments: list[dict], top_n: int = 60) -> list[dict]:
     first_seen = {}
 
     for seg in segments:
-        if seg.get("type") == "reference":
+        if seg.get("type") in ("reference", "figure_label") or not seg.get("in_scope", True):
             continue
         txt = seg.get("source_text", "")
         sid = seg["seg_id"]
-        for m in ACRONYM_RE.finditer(txt):
-            full, acr = m.group(1).strip(), m.group(2).strip()
-            # Filter noisy leading stopwords
-            words = full.split()
-            while words and words[0].lower() in STOP_WORDS:
-                words.pop(0)
-            full_clean = " ".join(words)
-            if len(full_clean) >= 4 and acr not in acronyms:
-                acronyms[acr] = {"source": full_clean, "acronym": acr, "first_seg": sid}
+        for m in ACRONYM_CAND_RE.finditer(txt):
+            acr = m.group(2).strip()
+            if acr not in acronyms:
+                full_clean = trim_acronym_expansion(m.group(1), acr)
+                if full_clean and len(full_clean) >= 4:
+                    acronyms[acr] = {"source": full_clean, "acronym": acr, "first_seg": sid}
 
         # Multi-word domain noun phrases (2-3 word lowercase or Title/hyphenated tokens)
         tokens = re.findall(r"[A-Za-z][A-Za-z0-9\-]{2,}", txt)

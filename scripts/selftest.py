@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-selftest.py - 9-suite self-contained regression & adversarial verification test for
-weekly-skill (文献翻译).
+selftest.py - 22-suite self-contained regression & adversarial verification test for
+weekly-skill (文献翻译 v7.0.0).
 
 Verifies:
   1. Markdown ingestion & deterministic segment numbering (S001..Snnn)
@@ -10,10 +10,23 @@ Verifies:
   3. Automatic acronym & domain term extraction + seed glossary merge
   4. Formula & citation placeholder protection (`⟦P001⟧`) and lossless restoration
   5. Adversarial QA: missing segment rejected (rc=1)
-  6. Adversarial QA: glossary violation rejected (rc=1)
-  7. Adversarial QA: altered number / missing Fig ref / missing citation rejected (rc=1)
-  8. Adversarial QA: dropped negation (polarity flip) & untranslated English rejected (rc=1)
-  9. End-to-end valid translation -> qa_verify pass -> make_result bilingual.md + strict validate
+  6. Adversarial QA: glossary violation (incl. plural/acronym forms) rejected (rc=1)
+  7. Adversarial QA: altered number (5->15 trap) / invented number / missing Fig / citation rejected (rc=1)
+  8. Adversarial QA: dropped negation & untranslated English copy rejected (rc=1)
+  9. End-to-end valid translation -> qa_verify pass -> bilingual.md/html/json + strict validate
+ 10. Honest state machine: finalize without --qa stays 'partial'
+ 11. Strict null contract validation rejects null required field regardless of status
+ 12. ONLINE METHODS after References exits in_refs cleanly
+ 13. Scope filter (--sections / --pages) produces 0 MISSING on targeted sub-range
+ 14. Acronym initial-aligned trimming (NuRD -> nucleosome remodeling deacetylase)
+ 15. Strong qualifier warning (only -> qualifier_missing) + C57BL/6 no numeric false positive
+ 16. Declared uncertainty does NOT block status=='success' when QA passes
+ 17. Dict contract key 'notes' is validated and NOT swallowed by metadata blacklist
+ 18. Plain TXT without '#' restores section headings via HEADING_RE
+ 19. Oversized single paragraph auto-splits at sentence boundaries with split_from
+ 20. Encrypted AES-256 PDF returns rc=2 + quality.json (fatal='encrypted')
+ 21. Long 2,250-char multi-panel Figure 1 caption stays 'caption' (not downgraded to paragraph)
+ 22. Self-contained 3-view bilingual.html generated & split_part tag rendered in bilingual.md
 """
 from __future__ import annotations
 
@@ -220,7 +233,109 @@ def main():
         meth_para = [s for s in rm_segs if s["type"] == "paragraph" and "Antibodies and reagents" in s["source_text"]]
         assert len(meth_para) == 1, f"ONLINE METHODS swallowed into references: {rm_segs}"
 
-    print("ALL 12 TRANSLATION REGRESSION & ADVERSARIAL SUITES PASSED!")
+        # 13. Scope filter (--sections): only selected section enters chunks & qa_verify passes with 0 MISSING
+        md_scope = os.path.join(td, "scoped.md")
+        open(md_scope, "w", encoding="utf-8").write(
+            "# 1 Introduction\n\nIt recruits the nucleosome remodeling deacetylase (NuRD) complex.\n\n"
+            "# 2 Methods\n\nWe treated C57BL/6 mice only with 5 mg/kg daily.\n\n"
+            "# 3 Results\n\nUnselected section content.\n"
+        )
+        ing_sc = os.path.join(td, "ingest_sc")
+        run([sys.executable, os.path.join(SCRIPTS, "ingest_segment.py"), md_scope, "--out", ing_sc, "--sections", "Methods"])
+        sc_data = json.load(open(os.path.join(ing_sc, "segments.json"), encoding="utf-8"))
+        in_sc = [s for s in sc_data["segments"] if s.get("in_scope")]
+        assert len(in_sc) == 2 and all("Methods" in (s["section"] or "") for s in in_sc), in_sc
+
+        # 14. Term extraction acronym trimming (NuRD -> nucleosome remodeling deacetylase)
+        ing_full = os.path.join(td, "ingest_full")
+        run([sys.executable, os.path.join(SCRIPTS, "ingest_segment.py"), md_scope, "--out", ing_full])
+        gl_full = os.path.join(td, "gl_full.json")
+        run([sys.executable, os.path.join(SCRIPTS, "term_extract.py"), os.path.join(ing_full, "segments.json"), "--out", gl_full])
+        gl_terms = json.load(open(gl_full, encoding="utf-8"))["terms"]
+        nurd = next((t for t in gl_terms if t.get("acronym") == "NuRD"), None)
+        assert nurd and nurd["source"].lower() == "nucleosome remodeling deacetylase", nurd
+
+        # 15. Strong qualifier warning (only -> missing 仅/只) + C57BL/6 no false positive
+        tr_sc = os.path.join(td, "tr_sc.json")
+        json.dump({"translations": [
+            {"seg_id": in_sc[0]["seg_id"], "target_text": "2 方法"},
+            {"seg_id": in_sc[1]["seg_id"], "target_text": "我们对 C57BL/6 小鼠每日给予 5 mg/kg 处理。"},
+        ]}, open(tr_sc, "w", encoding="utf-8"), ensure_ascii=False)
+        qa_sc = json.loads(run([sys.executable, os.path.join(SCRIPTS, "qa_verify.py"),
+                                os.path.join(ing_sc, "segments.json"), tr_sc, "--strict"]))
+        assert qa_sc["all_passed"] is True, qa_sc
+        assert any(w["code"] == "qualifier_missing" for w in qa_sc["warnings"]), qa_sc["warnings"]
+
+        # 16. Uncertainty does NOT block success when QA passes
+        qa_sc_p = os.path.join(td, "qa_sc.json")
+        json.dump(qa_sc, open(qa_sc_p, "w", encoding="utf-8"), ensure_ascii=False)
+        res_unc = os.path.join(td, "out_unc", "result.json")
+        run([sys.executable, os.path.join(SCRIPTS, "make_result.py"), "finalize",
+             "--case", case_path, "--segments", os.path.join(ing_sc, "segments.json"),
+             "--translations", tr_sc, "--qa", qa_sc_p, "--out", res_unc])
+        res_unc_data = json.load(open(res_unc, encoding="utf-8"))
+        assert res_unc_data["status"] == "success" and "uncertainty" in res_unc_data["status_reason"], res_unc_data
+        bi_md = open(os.path.join(td, "out_unc", "bilingual.md"), encoding="utf-8").read()
+        assert "[未译 / MISSING]" not in bi_md
+
+        # 17. Dict contract 'notes' key is NOT ignored by validate
+        case_notes = os.path.join(td, "case_notes.json")
+        res_notes = os.path.join(td, "out_notes", "result.json")
+        json.dump({"case_id": "tr-notes", "output_contract": {"translation": "str", "notes": "str"}}, open(case_notes, "w", encoding="utf-8"))
+        run([sys.executable, os.path.join(SCRIPTS, "make_result.py"), "init", "--case", case_notes, "--out", res_notes])
+        val_notes = json.loads(run([sys.executable, os.path.join(SCRIPTS, "make_result.py"), "validate",
+                                    "--case", case_notes, "--result", res_notes], expect_rc=1))
+        assert val_notes["valid"] is False and any("'notes'" in e for e in val_notes["errors"]), val_notes
+
+        # 18. Plain TXT without '#' restores sections via HEADING_RE
+        txt_p = os.path.join(td, "plain.txt")
+        open(txt_p, "w", encoding="utf-8").write("1 Introduction\n\nText A.\n\n2 Methods\n\nText B.\n")
+        ing_txt = os.path.join(td, "ing_txt")
+        run([sys.executable, os.path.join(SCRIPTS, "ingest_segment.py"), txt_p, "--out", ing_txt])
+        txt_segs = json.load(open(os.path.join(ing_txt, "segments.json"), encoding="utf-8"))["segments"]
+        assert sum(1 for s in txt_segs if s["type"] == "heading") == 2, txt_segs
+
+        # 19. Oversized single paragraph is auto-split at sentence boundaries with split_from
+        md_big = os.path.join(td, "big.md")
+        open(md_big, "w", encoding="utf-8").write("# Results\n\n" + ("This is a long sentence for testing automatic splitting. " * 25) + "\n")
+        ing_big = os.path.join(td, "ing_big")
+        run([sys.executable, os.path.join(SCRIPTS, "ingest_segment.py"), md_big, "--out", ing_big, "--max-chars", "400"])
+        big_data = json.load(open(os.path.join(ing_big, "segments.json"), encoding="utf-8"))
+        assert any(s.get("split_from") for s in big_data["segments"]), big_data["segments"]
+        assert not any(w["code"] == "chunk_oversized" for w in big_data["quality"]["warnings"]), big_data["quality"]["warnings"]
+
+        # 20. Encrypted PDF returns exit code 2 + quality.json with fatal='encrypted'
+        try:
+            import pymupdf as fitz  # noqa
+            enc_pdf = os.path.join(td, "enc.pdf")
+            doc = fitz.open()
+            doc.new_page().insert_text((72, 72), "Secret")
+            doc.save(enc_pdf, encryption=fitz.PDF_ENCRYPT_AES_256, user_pw="pw123", owner_pw="own123")
+            doc.close()
+            enc_out = os.path.join(td, "enc_out")
+            enc_st = run([sys.executable, os.path.join(SCRIPTS, "ingest_segment.py"), enc_pdf, "--out", enc_out], expect_rc=2)
+            assert json.loads(enc_st)["fatal"] == "encrypted"
+            assert json.load(open(os.path.join(enc_out, "quality.json"), encoding="utf-8"))["fatal"] == "encrypted"
+        except ImportError:
+            pass
+
+        # 21. Long 2,250-char multi-panel Figure 1 caption stays 'caption' (not downgraded)
+        md_cap = os.path.join(td, "longcap.md")
+        long_cap = "Figure 1 CircKcnt2 regulates ILC3 activation (a) Heatmap analysis " + ("of differentially expressed genes in WT mice. " * 50)
+        open(md_cap, "w", encoding="utf-8").write("# Results\n\n" + long_cap + "\n")
+        ing_cap = os.path.join(td, "ing_cap")
+        run([sys.executable, os.path.join(SCRIPTS, "ingest_segment.py"), md_cap, "--out", ing_cap, "--max-chars", "1200"])
+        cap_segs = json.load(open(os.path.join(ing_cap, "segments.json"), encoding="utf-8"))["segments"]
+        cap_parts = [s for s in cap_segs if s["type"] == "caption"]
+        assert len(cap_parts) >= 2 and all(s.get("split_part") for s in cap_parts), cap_segs
+
+        # 22. Self-contained 3-view bilingual.html generated & split_part rendered in bilingual.md
+        bi_html_p = os.path.join(td, "out_unc", "bilingual.html")
+        assert os.path.exists(bi_html_p), "bilingual.html missing"
+        bi_html = open(bi_html_p, encoding="utf-8").read()
+        assert "setMode" in bi_html and "双语对照" in bi_html and "仅中文" in bi_html
+
+    print("ALL 22 TRANSLATION REGRESSION & ADVERSARIAL SUITES PASSED!")
     return 0
 
 
