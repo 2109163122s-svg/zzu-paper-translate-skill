@@ -1,0 +1,75 @@
+# Resource manifest for Harbor evaluation harness.
+# All paths are relative to this directory (environment/).
+schema: weekly-skill.resources/1
+
+skill:
+  name: weekly-skill
+  version: "5.0.0"
+  entrypoint: ../SKILL.md
+
+runtime:
+  python: ">=3.9"
+  required: []
+  recommended:
+    - name: pymupdf
+      why: 12pt-gutter two-column PDF segmentation, super/subscript preservation, and flagged-page rendering
+      fallback: pdftotext (poppler-utils)
+    - name: pillow
+      why: image handling for OCR when PDF has no text layer
+  optional:
+    - name: reportlab
+      why: runtime synthetic PDF generation in scripts/selftest.py (not required at runtime)
+  system:
+    - name: pdftotext
+      package: poppler-utils
+      why: CLI fallback backend for PDF text extraction
+    - name: tesseract
+      package: tesseract-ocr
+      why: OCR engine for scanned PDF pages without text layers
+
+files:
+  - path: ../SKILL.md
+    kind: skill
+    required: true
+  - path: ../README.md
+    kind: doc
+  - path: ../scripts/ingest_segment.py
+    kind: cli
+    role: layout-aware PDF/Markdown/text segmentation (S001..Snnn + anchors + chunks + entity inventory)
+  - path: ../scripts/term_extract.py
+    kind: cli
+    role: acronym & domain term extraction merged with provided glossary into locked glossary.json
+  - path: ../scripts/protect_restore.py
+    kind: cli
+    role: formula/code/URL/citation placeholder protection (`⟦P001⟧`) and lossless restoration
+  - path: ../scripts/qa_verify.py
+    kind: cli
+    role: 6-dimension deterministic translation verifier (completeness, glossary, numbers, figs, citations, negations)
+  - path: ../scripts/make_result.py
+    kind: cli
+    role: output_contract-adaptive skeleton init, bilingual.md/json export, result.json finalize & strict validate
+  - path: ../scripts/selftest.py
+    kind: test
+    role: 9-suite automated regression & adversarial QA verification suite
+  - path: ../scripts/benchmark_compare.py
+    kind: benchmark
+    role: local ingestion, terminology, and entity-protection benchmark script
+  - path: ../references/method.md
+    kind: doc
+  - path: ../references/failure_modes.md
+    kind: doc
+  - path: ../references/result_schema.md
+    kind: doc
+  - path: ../references/benchmark_results.md
+    kind: benchmark
+  - path: ../examples/minimal_example.md
+    kind: example
+
+assets:
+  binary: []
+  note: All bundled files are UTF-8 text; zero binary assets shipped.
+
+invocation:
+  probe: "python3 scripts/ingest_segment.py --probe"
+  ingest: "python3 scripts/ingest_segment.py <INPUT_FILE> --out /app/work/ingest"
+  selftest: "python3 scripts/selftest.py"
