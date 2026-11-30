@@ -60,11 +60,10 @@ python3 "$SKILL_DIR/scripts/protect_restore.py" protect /app/work/ingest/segment
   ]
 }
 ```
-翻译硬约束：
+翻译硬约束（全部为可判定规则，不得违背）：
 - 严格 1:1 保持 `seg_id`，不合并、不跳段、不重复；
-- 严格使用 `glossary.json` 中已锁定译名；
-- 保留所有 `⟦Pxxx⟧` 占位符、数字、单位、图表号（`Fig. 1a` → `图 1a`）、公式与否定/限定关系；
-- 仅在每批完成后增量保存，避免超长单次输出截断。
+- 严格使用 `glossary.json` 中已锁定译名，保留所有 `⟦Pxxx⟧` 占位符、独立数字（严禁 `5 mg` 截断自 `15 mg`）、比较符方向（`p < 0.05` 不得翻转为 `p > 0.05`）、单位、图表号（`Fig. 1a` → `图 1a`）与否定极性；
+- `evidence[].quote` 必须为原文完整片段（`match_mode: "exact"`），严禁按字符数硬截断。
 
 ### 第 5 步：占位符回填与 7 维机器核验（预算 ≤ 12 次请求，最多回炉 2 轮）
 ```bash
@@ -95,6 +94,7 @@ python3 "$SKILL_DIR/scripts/make_result.py" validate \
 ### 第 7 步：交付前自查清单
 - `/app/output/result.json` 合法 JSON，含 `case_id` 与全部 `output_contract` 字段，`validate` 返回 `valid: true`；
 - `/app/output/bilingual.md`、`bilingual.html`（三视图交互对照）与 `bilingual.json` 段号与原文 1:1 对齐；
+- `verification.checks[].status` 四态取值图例：`pass`（通过）、`warn`（有疑点但不阻断，已在 `uncertainty` 留痕）、`fail`（硬错误阻断）、`skipped`（前置条件缺失，非本项失败）；
 - `qa_report.json` 中 7 维指标达标（已诚实声明 `uncertainty` 时仍收敛 `success` 并在 `status_reason` 注明条数）。
 
 ## 参考文档与示例
@@ -102,4 +102,4 @@ python3 "$SKILL_DIR/scripts/make_result.py" validate \
 - 异常识别与处置手册：`references/failure_modes.md`
 - 数据契约说明：`references/result_schema.md`
 - 本地实测基准：`references/benchmark_results.md`
-- 最小调用示例（示意输出）：`examples/minimal_example.md`
+- 最小调用示例（示意输出）：`examples/minimal_example.md`、`examples/result.example.json`

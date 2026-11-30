@@ -39,30 +39,58 @@ def save_json(path: str, data):
         json.dump(data, f, ensure_ascii=False, indent=2)
 
 
-def extract_contract_keys(case: dict) -> list[str]:
+def extract_contract_fields(case: dict) -> dict[str, str]:
     oc = case.get("output_contract")
+    fields: dict[str, str] = {}
     if oc is None:
-        return []
+        return fields
     if isinstance(oc, list):
-        out = []
         for it in oc:
             if isinstance(it, str):
-                out.append(it)
+                fields[it] = "any"
             elif isinstance(it, dict) and (it.get("name") or it.get("field") or it.get("key")):
-                out.append(str(it.get("name") or it.get("field") or it.get("key")))
-        return out
+                fields[str(it.get("name") or it.get("field") or it.get("key"))] = str(it.get("type", "any"))
+        return fields
     if isinstance(oc, dict):
-        if isinstance(oc.get("properties"), dict):
-            return list(oc["properties"].keys())
+        props = oc.get("properties") or oc.get("fields")
+        if isinstance(props, dict):
+            for k, v in props.items():
+                fields[str(k)] = str(v.get("type", "any") if isinstance(v, dict) else (v if isinstance(v, str) else "any"))
+            return fields
+        if isinstance(props, list):
+            return extract_contract_fields({"output_contract": props})
         if isinstance(oc.get("required_fields"), list):
-            return [str(x) for x in oc["required_fields"]]
-        if isinstance(oc.get("fields"), list):
-            return extract_contract_keys({"output_contract": oc["fields"]})
-        if isinstance(oc.get("fields"), dict):
-            return list(oc["fields"].keys())
+            return {str(x): "any" for x in oc["required_fields"]}
         meta = {"schema", "description", "version", "format"}
-        return [k for k in oc.keys() if k not in meta]
-    return []
+        for k, v in oc.items():
+            if k not in meta:
+                fields[str(k)] = str(v.get("type", "any") if isinstance(v, dict) else (v if isinstance(v, str) else "any"))
+    return fields
+
+
+def extract_contract_keys(case: dict) -> list[str]:
+    return list(extract_contract_fields(case).keys())
+
+
+def coerce_by_type(val, t: str):
+    tl = (t or "any").lower()
+    if tl in ("array", "list"):
+        if isinstance(val, list):
+            return val
+        if val is None or val == "":
+            return []
+        return [val]
+    if tl in ("object", "dict"):
+        return val if isinstance(val, dict) else ({"value": val} if val not in (None, "") else {})
+    if tl in ("string", "str"):
+        return "" if val is None else (val if isinstance(val, str) else json.dumps(val, ensure_ascii=False))
+    if tl in ("integer", "int"):
+        return int(val) if isinstance(val, (int, float)) else 0
+    if tl in ("number", "float"):
+        return float(val) if isinstance(val, (int, float)) else 0.0
+    if tl in ("boolean", "bool"):
+        return bool(val)
+    return val
 
 
 def case_id_of(case: dict) -> str:
@@ -73,14 +101,19 @@ def base_skeleton(case: dict) -> dict:
     res = {
         "case_id": case_id_of(case),
         "status": "partial",
+        "parse_status": "pending",
+        "case_status": "incomplete",
+        "overall": "partial",
         "status_reason": "initialized partial skeleton before translation completes",
         "sources": [],
         "evidence": [],
         "uncertainty": [],
         "not_reported": [],
+        "unanswered_parts": [],
         "conflicts": [],
-        "artifacts": {},
+        "artifacts": [],
         "qa_summary": {},
+        "verification": {"checks": []},
         "change_log": [],
     }
     for k in extract_contract_keys(case):
@@ -244,25 +277,38 @@ def cmd_finalize(a):
         res[k] = v
     res["case_id"] = case_id_of(case)
 
-    # Auto-populate common translation contract fields if present and still null
+    # Populate output_contract fields via coerce_by_type + alias_map and track unanswered_parts
     full_zh = "\n\n".join((p["target_text"] or "") for p in bi_pairs if p["target_text"])
-    for k in extract_contract_keys(case):
-        if res.get(k) is None:
-            lk = k.lower()
-            if lk in ("translation", "translated_text", "chinese_translation", "full_translation", "text", "zh_text"):
-                res[k] = full_zh
-            elif lk in ("bilingual", "bilingual_pairs", "aligned_segments", "segments", "pairs"):
-                res[k] = bi_pairs
-            elif lk in ("glossary", "terminology", "terms", "term_table") and gloss:
-                res[k] = [t for t in gloss.get("terms", []) if t.get("target")]
-            elif lk in ("qa", "qa_report", "verification", "quality_report", "qa_summary") and qa:
-                res[k] = qa
+    locked_terms = [t for t in gloss.get("terms", []) if t.get("target")] if gloss else []
+    alias_map = {
+        "translation": full_zh, "translated_text": full_zh, "chinese_translation": full_zh,
+        "full_translation": full_zh, "text": full_zh, "zh_text": full_zh,
+        "bilingual": bi_pairs, "bilingual_pairs": bi_pairs, "aligned_segments": bi_pairs,
+        "segments": bi_pairs, "pairs": bi_pairs,
+        "glossary": locked_terms, "terminology": locked_terms, "terms": locked_terms, "term_table": locked_terms,
+        "qa": qa or {}, "qa_report": qa or {}, "quality_report": qa or {},
+        "notes": ans.get("notes") or f"Translated {sum(1 for p in bi_pairs if p['target_text'])}/{len([p for p in bi_pairs if p['translatable']])} translatable segments with {len(locked_terms)} locked term(s).",
+        "summary": ans.get("summary") or f"{sum(1 for p in bi_pairs if p['target_text'])} segments translated; QA all_passed={bool(qa and qa.get('all_passed'))}.",
+    }
+    unanswered = list(res.get("unanswered_parts") or [])
+    for k, t in extract_contract_fields(case).items():
+        if k in ans and ans[k] is not None:
+            res[k] = coerce_by_type(ans[k], t)
+        elif k in res and res[k] not in (None, "", [], {}):
+            res[k] = coerce_by_type(res[k], t)
+        elif k in alias_map:
+            res[k] = coerce_by_type(alias_map[k], t)
+        else:
+            res[k] = coerce_by_type("", t)
+            if k not in unanswered:
+                unanswered.append(k)
+    res["unanswered_parts"] = unanswered
 
-    # Auto-populate segment-level evidence if empty
+    # Auto-populate segment-level evidence with exact full-segment quote (never prefix-truncated)
     if not res.get("evidence"):
         res["evidence"] = [
             {"field": p["seg_id"], "page": p["page"], "block": p["anchor"],
-             "quote": p["source_text"][:160], "match_mode": "prefix_160" if len(p["source_text"]) > 160 else "exact"}
+             "quote": p["source_text"], "match_mode": "exact"}
             for p in bi_pairs if p["target_text"]
         ]
     src_name = os.path.basename(segs_data.get("meta", {}).get("source", ""))
@@ -270,9 +316,14 @@ def cmd_finalize(a):
         res["sources"].append(src_name)
 
     if qa:
+        errs_q = qa.get("errors") or []
+        untrans_cnt = sum(1 for e in errs_q if e.get("code") == "untranslated_text") + sum(1 for p in bi_pairs if p["translatable"] and not (p.get("target_text") or "").strip())
+        gloss_viol_cnt = sum(1 for e in errs_q if e.get("code") == "glossary_violation")
         res["qa_summary"] = {
             "all_passed": qa.get("all_passed"),
             "error_count": qa.get("error_count"),
+            "untranslated_segments_count": untrans_cnt,
+            "glossary_violations_count": gloss_viol_cnt,
             "metrics": qa.get("metrics"),
         }
         for rq in qa.get("review_queue", []):
@@ -280,6 +331,7 @@ def cmd_finalize(a):
     if segs_data.get("quality", {}).get("warnings"):
         for w in segs_data["quality"]["warnings"]:
             res["uncertainty"].append({"source": "ingest", **w})
+    res["parse_status"] = "ok" if segs else "empty"
 
     # State machine convergence: NEVER claim 'success / verified by QA' when QA was not run!
     translatable = [p for p in bi_pairs if p["translatable"]]
@@ -296,6 +348,9 @@ def cmd_finalize(a):
     elif not qa.get("all_passed"):
         res["status"] = "partial"
         res["status_reason"] = f"QA reported {qa.get('error_count')} unresolved error(s)"
+    elif unanswered and explicit_status not in ("refused", "failed", "undeterminable"):
+        res["status"] = "partial"
+        res["status_reason"] = f"Incomplete output_contract fields: {unanswered}"
     elif all_translated and qa.get("all_passed"):
         if explicit_status not in ("refused", "failed", "undeterminable"):
             res["status"] = "success"
@@ -309,12 +364,29 @@ def cmd_finalize(a):
                 res["status_reason"] = f"all {len(translatable)} translatable segments translated and verified by 7-dimension QA"
     elif res.get("status") not in VALID_STATUSES:
         res["status"] = "partial"
-    res["artifacts"] = {
-        "bilingual_md": "bilingual.md",
-        "bilingual_html": "bilingual.html",
-        "bilingual_json": "bilingual.json",
-        **({"glossary_json": "glossary.json"} if gloss else {}),
-        **({"qa_report_json": "qa_report.json"} if qa else {}),
+
+    blocked_status = res["status"] if res["status"] in ("refused", "failed", "undeterminable") else None
+    res["case_status"] = "blocked" if blocked_status else ("complete" if res["status"] == "success" else "incomplete")
+    res["overall"] = "blocked" if blocked_status else ("pass" if res["status"] == "success" else "partial")
+
+    res["artifacts"] = [
+        {"name": os.path.basename(a.out), "path": os.path.basename(a.out), "format": "json"},
+        {"name": "bilingual.md", "path": "bilingual.md", "format": "markdown"},
+        {"name": "bilingual.html", "path": "bilingual.html", "format": "html"},
+        {"name": "bilingual.json", "path": "bilingual.json", "format": "json"},
+        *([{"name": "glossary.json", "path": "glossary.json", "format": "json"}] if gloss else []),
+        *([{"name": "qa_report.json", "path": "qa_report.json", "format": "json"}] if qa else []),
+    ]
+    qa_warns = (qa or {}).get("warnings") or []
+    res["verification"] = {
+        "checks": [
+            {"name": "segments_ingested", "status": "skipped" if blocked_status else ("pass" if segs else "fail")},
+            {"name": "all_translatable_translated", "status": "skipped" if blocked_status else ("pass" if all_translated else "fail")},
+            {"name": "glossary_and_numbers_verified", "status": "skipped" if blocked_status else ("pass" if (qa and qa.get("all_passed")) else ("fail" if qa else "warn"))},
+            {"name": "qualifier_and_uncertainty_audited", "status": "skipped" if blocked_status else ("warn" if (qa_warns or res["uncertainty"]) else "pass")},
+            {"name": "output_contract_complete", "status": "skipped" if blocked_status else ("warn" if unanswered else "pass")},
+            {"name": "zero_placeholders", "status": "fail" if PLACEHOLDER_RE.search(json.dumps(res, ensure_ascii=False)) else "pass"},
+        ]
     }
     res["change_log"].append({
         "at": utc_now(), "action": "finalize", "status": res["status"],

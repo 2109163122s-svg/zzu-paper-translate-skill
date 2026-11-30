@@ -1,0 +1,163 @@
+{
+  "_example_notice": "EXAMPLE ONLY: Illustrative output from synthetic Markdown paper. Never treat example values as facts for a new case.",
+  "case_id": "paper-translate-example-01",
+  "status": "success",
+  "parse_status": "ok",
+  "case_status": "complete",
+  "overall": "pass",
+  "status_reason": "all 2 translatable segments translated and verified by 7-dimension QA",
+  "sources": [
+    "paper.md"
+  ],
+  "evidence": [
+    {
+      "field": "S001",
+      "page": 1,
+      "block": "p1-b1",
+      "quote": "Introduction",
+      "match_mode": "exact"
+    },
+    {
+      "field": "S002",
+      "page": 1,
+      "block": "p1-b2",
+      "quote": "Innate lymphoid cells (ILCs) only reside in mucosal surfaces (p < 0.05) [1].",
+      "match_mode": "exact"
+    }
+  ],
+  "uncertainty": [],
+  "not_reported": [],
+  "unanswered_parts": [],
+  "conflicts": [],
+  "artifacts": [
+    {
+      "name": "result.json",
+      "path": "result.json",
+      "format": "json"
+    },
+    {
+      "name": "bilingual.md",
+      "path": "bilingual.md",
+      "format": "markdown"
+    },
+    {
+      "name": "bilingual.html",
+      "path": "bilingual.html",
+      "format": "html"
+    },
+    {
+      "name": "bilingual.json",
+      "path": "bilingual.json",
+      "format": "json"
+    },
+    {
+      "name": "glossary.json",
+      "path": "glossary.json",
+      "format": "json"
+    },
+    {
+      "name": "qa_report.json",
+      "path": "qa_report.json",
+      "format": "json"
+    }
+  ],
+  "qa_summary": {
+    "all_passed": true,
+    "error_count": 0,
+    "untranslated_segments_count": 0,
+    "glossary_violations_count": 0,
+    "metrics": {
+      "segment_completeness": 1.0,
+      "glossary_consistency": 1.0,
+      "numeric_fidelity": 1.0,
+      "citation_preservation": 1.0,
+      "figure_ref_preservation": 1.0,
+      "negation_preservation": 1.0,
+      "counts": {
+        "expected_segments": 2,
+        "translated_segments": 2,
+        "term_checks": 1,
+        "num_checks": 1,
+        "cite_checks": 1,
+        "fig_checks": 0,
+        "neg_checks": 0
+      }
+    }
+  },
+  "verification": {
+    "checks": [
+      {
+        "name": "segments_ingested",
+        "status": "pass"
+      },
+      {
+        "name": "all_translatable_translated",
+        "status": "pass"
+      },
+      {
+        "name": "glossary_and_numbers_verified",
+        "status": "pass"
+      },
+      {
+        "name": "qualifier_and_uncertainty_audited",
+        "status": "pass"
+      },
+      {
+        "name": "output_contract_complete",
+        "status": "pass"
+      },
+      {
+        "name": "zero_placeholders",
+        "status": "pass"
+      }
+    ]
+  },
+  "change_log": [
+    {
+      "at": "2026-11-30T07:29:36Z",
+      "action": "finalize",
+      "status": "success",
+      "segments_translated": 2
+    }
+  ],
+  "translation": "引言\n\n固有淋巴细胞（ILCs）仅定居于黏膜表面（p < 0.05）[1]。",
+  "bilingual_pairs": [
+    {
+      "seg_id": "S001",
+      "anchor": "p1-b1",
+      "page": 1,
+      "type": "heading",
+      "translatable": true,
+      "section": "Introduction",
+      "source_text": "Introduction",
+      "target_text": "引言",
+      "rationale": null
+    },
+    {
+      "seg_id": "S002",
+      "anchor": "p1-b2",
+      "page": 1,
+      "type": "paragraph",
+      "translatable": true,
+      "section": "Introduction",
+      "source_text": "Innate lymphoid cells (ILCs) only reside in mucosal surfaces (p < 0.05) [1].",
+      "target_text": "固有淋巴细胞（ILCs）仅定居于黏膜表面（p < 0.05）[1]。",
+      "rationale": null
+    }
+  ],
+  "glossary": [
+    {
+      "source": "Innate lymphoid cells",
+      "acronym": "ILCs",
+      "target": "固有淋巴细胞",
+      "aliases": [
+        "ILCs"
+      ],
+      "count": 1,
+      "first_seg": "S002",
+      "locked": true,
+      "origin": "auto_acronym"
+    }
+  ],
+  "notes": "Translated 2/2 translatable segments with 1 locked term(s)."
+}

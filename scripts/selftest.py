@@ -335,7 +335,32 @@ def main():
         bi_html = open(bi_html_p, encoding="utf-8").read()
         assert "setMode" in bi_html and "双语对照" in bi_html and "仅中文" in bi_html
 
-    print("ALL 22 TRANSLATION REGRESSION & ADVERSARIAL SUITES PASSED!")
+        # 23. Evidence uses exact full-segment quote (never prefix_160), 4-state verification.checks & list artifacts
+        assert all(ev.get("match_mode") == "exact" for ev in res_unc_data["evidence"]), res_unc_data["evidence"]
+        assert isinstance(res_unc_data.get("artifacts"), list) and res_unc_data["artifacts"][0]["name"] == "result.json"
+        assert len(res_unc_data["verification"]["checks"]) == 6
+        assert any(c["name"] == "qualifier_and_uncertainty_audited" and c["status"] == "warn" for c in res_unc_data["verification"]["checks"])
+
+        # 24. Unseen output_contract keys fall back via coerce_by_type (no nulls) and downgrade status to partial
+        case_unseen = os.path.join(td, "case_unseen.json")
+        json.dump({"case_id": "tr-unseen", "output_contract": {"translation": "str", "zzz_list": "array", "zzz_obj": "object", "zzz_num": "number"}}, open(case_unseen, "w", encoding="utf-8"))
+        res_unseen = os.path.join(td, "out_unseen", "result.json")
+        run([sys.executable, os.path.join(SCRIPTS, "make_result.py"), "finalize",
+             "--case", case_unseen, "--segments", os.path.join(ing_sc, "segments.json"),
+             "--translations", tr_sc, "--qa", qa_sc_p, "--out", res_unseen])
+        un_d = json.load(open(res_unseen, encoding="utf-8"))
+        assert un_d["zzz_list"] == [] and un_d["zzz_obj"] == {} and un_d["zzz_num"] == 0.0
+        assert un_d["status"] == "partial" and "zzz_list" in un_d["unanswered_parts"]
+
+        # 25. examples/result.example.json schema sync guard
+        ex_p = os.path.join(os.path.dirname(SCRIPTS), "examples", "result.example.json")
+        if os.path.exists(ex_p):
+            ex_d = json.load(open(ex_p, encoding="utf-8"))
+            assert "_example_notice" in ex_d and ex_d["artifacts"][0]["name"] == "result.json"
+            assert all(ev.get("match_mode") == "exact" for ev in ex_d["evidence"])
+            assert {c["name"] for c in ex_d["verification"]["checks"]} == {c["name"] for c in res_unc_data["verification"]["checks"]}
+
+    print("ALL 25 TRANSLATION REGRESSION & ADVERSARIAL SUITES PASSED!")
     return 0
 
 
