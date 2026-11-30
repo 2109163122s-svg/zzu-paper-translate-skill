@@ -5,7 +5,7 @@
   "parse_status": "ok",
   "case_status": "complete",
   "overall": "pass",
-  "status_reason": "all 2 translatable segments translated and verified by 7-dimension QA",
+  "status_reason": "all 2 translatable segments translated and verified by 7-dimension QA (1 declared uncertainty/review item(s))",
   "sources": [
     "paper.md"
   ],
@@ -25,7 +25,14 @@
       "match_mode": "exact"
     }
   ],
-  "uncertainty": [],
+  "uncertainty": [
+    {
+      "seg_id": "S002",
+      "page": 1,
+      "anchor": "p1-b2",
+      "reason": "verify strong qualifier translation (only)"
+    }
+  ],
   "not_reported": [],
   "unanswered_parts": [],
   "conflicts": [],
@@ -100,7 +107,7 @@
       },
       {
         "name": "qualifier_and_uncertainty_audited",
-        "status": "pass"
+        "status": "warn"
       },
       {
         "name": "output_contract_complete",
@@ -114,13 +121,13 @@
   },
   "change_log": [
     {
-      "at": "2026-11-30T07:29:36Z",
+      "at": "2026-11-30T07:34:48Z",
       "action": "finalize",
       "status": "success",
       "segments_translated": 2
     }
   ],
-  "translation": "引言\n\n固有淋巴细胞（ILCs）仅定居于黏膜表面（p < 0.05）[1]。",
+  "translation": "引言\n\n固有淋巴细胞（ILCs）定居于黏膜表面（p < 0.05）[1]。",
   "bilingual_pairs": [
     {
       "seg_id": "S001",
@@ -141,7 +148,7 @@
       "translatable": true,
       "section": "Introduction",
       "source_text": "Innate lymphoid cells (ILCs) only reside in mucosal surfaces (p < 0.05) [1].",
-      "target_text": "固有淋巴细胞（ILCs）仅定居于黏膜表面（p < 0.05）[1]。",
+      "target_text": "固有淋巴细胞（ILCs）定居于黏膜表面（p < 0.05）[1]。",
       "rationale": null
     }
   ],

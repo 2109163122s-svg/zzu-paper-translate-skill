@@ -208,6 +208,10 @@ def main():
         json.dump({"case_id": "tr-002", "output_contract": {"translation": "str", "unknown_required_field": "str"}},
                   open(case_bad, "w", encoding="utf-8"))
         run([sys.executable, os.path.join(SCRIPTS, "make_result.py"), "init", "--case", case_bad, "--out", res_bad])
+        bad_d = json.load(open(res_bad, encoding="utf-8"))
+        assert bad_d["unknown_required_field"] == ""
+        bad_d["unknown_required_field"] = None
+        json.dump(bad_d, open(res_bad, "w", encoding="utf-8"))
         val_bad = json.loads(run([sys.executable, os.path.join(SCRIPTS, "make_result.py"), "validate",
                                   "--case", case_bad, "--result", res_bad], expect_rc=1))
         assert val_bad["valid"] is False
@@ -278,11 +282,17 @@ def main():
         bi_md = open(os.path.join(td, "out_unc", "bilingual.md"), encoding="utf-8").read()
         assert "[未译 / MISSING]" not in bi_md
 
-        # 17. Dict contract 'notes' key is NOT ignored by validate
+        # 17. Dict contract 'notes' key is NOT ignored by validate, while init skeleton has zero nulls
         case_notes = os.path.join(td, "case_notes.json")
         res_notes = os.path.join(td, "out_notes", "result.json")
         json.dump({"case_id": "tr-notes", "output_contract": {"translation": "str", "notes": "str"}}, open(case_notes, "w", encoding="utf-8"))
         run([sys.executable, os.path.join(SCRIPTS, "make_result.py"), "init", "--case", case_notes, "--out", res_notes])
+        init_d = json.load(open(res_notes, encoding="utf-8"))
+        assert init_d["notes"] == "" and init_d["translation"] == ""
+        val_init = json.loads(run([sys.executable, os.path.join(SCRIPTS, "make_result.py"), "validate", "--case", case_notes, "--result", res_notes]))
+        assert val_init["valid"] is True, val_init
+        init_d["notes"] = None
+        json.dump(init_d, open(res_notes, "w", encoding="utf-8"))
         val_notes = json.loads(run([sys.executable, os.path.join(SCRIPTS, "make_result.py"), "validate",
                                     "--case", case_notes, "--result", res_notes], expect_rc=1))
         assert val_notes["valid"] is False and any("'notes'" in e for e in val_notes["errors"]), val_notes

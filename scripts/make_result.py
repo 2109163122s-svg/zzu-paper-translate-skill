@@ -116,8 +116,9 @@ def base_skeleton(case: dict) -> dict:
         "verification": {"checks": []},
         "change_log": [],
     }
-    for k in extract_contract_keys(case):
-        res.setdefault(k, None)
+    for k, t in extract_contract_fields(case).items():
+        if k not in res:
+            res[k] = coerce_by_type(None, t)
     return res
 
 

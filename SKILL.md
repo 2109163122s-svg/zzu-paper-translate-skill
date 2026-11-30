@@ -92,7 +92,7 @@ python3 "$SKILL_DIR/scripts/make_result.py" validate \
 若 `/input/case.json` 包含自定义 `output_contract` 字段（如 `review_notes`），在 `/app/work/answers.json` 中如实填充，或若原文未报告则将该字段名列入 `not_reported`，确保 `validate` 返回 `valid: true`。
 
 ### 第 7 步：交付前自查清单
-- `/app/output/result.json` 合法 JSON，含 `case_id` 与全部 `output_contract` 字段，`validate` 返回 `valid: true`；
+- `/app/output/result.json` 合法 JSON，含 `case_id`、全部 `output_contract` 字段（未知字段按类型安全兜底并记入 `unanswered_parts[]`）以及交付物清单 `artifacts[]`，`validate` 返回 `valid: true`；
 - `/app/output/bilingual.md`、`bilingual.html`（三视图交互对照）与 `bilingual.json` 段号与原文 1:1 对齐；
 - `verification.checks[].status` 四态取值图例：`pass`（通过）、`warn`（有疑点但不阻断，已在 `uncertainty` 留痕）、`fail`（硬错误阻断）、`skipped`（前置条件缺失，非本项失败）；
 - `qa_report.json` 中 7 维指标达标（已诚实声明 `uncertainty` 时仍收敛 `success` 并在 `status_reason` 注明条数）。
